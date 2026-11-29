@@ -18,6 +18,7 @@ Coordinates the end-to-end Retrieval-Augmented Generation (RAG) workflow:
    the AI's internal decision pipeline to users in the chat UI.
 """
 
+import re
 import time
 import json
 import logging
@@ -165,6 +166,18 @@ class RetrievalService:
             - `execution_metadata`: Detailed audit trail and latency metrics.
         """
         start_time = time.time()
+
+        # Step 0: Auto-detect code snippet inside query if not explicitly attached
+        if not attached_code and query:
+            # Check for Markdown fenced code blocks: ```lang\ncode\n```
+            code_block_match = re.search(r"```(?:\w+)?\s*\n([\s\S]+?)```", query)
+            if code_block_match:
+                attached_code = code_block_match.group(1).strip()
+            elif re.search(r"\b(def|class|function|public\s+class|public\s+static|interface|async\s+def)\s+\w+", query):
+                lines = query.split("\n")
+                code_lines = [l for l in lines if re.search(r"^\s*(def|class|function|public|private|protected|import|from|return|\{|\}|const|let|var|if|else|for|while)\b", l.strip()) or l.startswith("    ") or l.startswith("\t")]
+                if len(code_lines) >= 2:
+                    attached_code = "\n".join(code_lines).strip()
 
         # Step 1: Query Routing & Security Inspection
         routing = QueryRouter.route_query(
