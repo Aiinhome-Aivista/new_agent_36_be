@@ -99,11 +99,21 @@ class RetrievalService:
 
         query_lower = query.lower().strip()
         words = query_lower.split()
-        follow_up_tokens = {"that", "this", "it", "these", "those", "same", "above", "also", "instead", "why", "how"}
+        follow_up_tokens = {
+            "that", "this", "it", "these", "those", "same", "above", "also", 
+            "instead", "why", "how", "steps", "process", "details", "more", 
+            "explain", "continue", "example", "again", "next", "one", "code"
+        }
+        follow_up_phrases = [
+            "what about", "how about", "and for", "and in", "why did", 
+            "difference between", "give me", "show me", "tell me", "step by step",
+            "walk me through", "how to do", "more info", "can you explain",
+            "in detail", "for that", "for this", "what is the process", "show steps"
+        ]
         has_signal = (
-            len(words) <= 5 or
+            len(words) <= 6 or
             any(w in follow_up_tokens for w in words) or
-            any(ph in query_lower for ph in ["what about", "how about", "and for", "and in", "why did", "difference between"])
+            any(ph in query_lower for ph in follow_up_phrases)
         )
 
         if not has_signal:
