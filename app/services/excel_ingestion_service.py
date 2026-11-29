@@ -21,7 +21,6 @@ import re
 import logging
 import datetime
 from typing import Dict, Any, List, Optional
-import pandas as pd
 
 from app.config import Config
 from app.utils.excel_validator import ExcelValidator
@@ -129,6 +128,7 @@ class ExcelIngestionService:
             file_id = kb_file.id
 
             try:
+                import pandas as pd
                 df = pd.read_excel(file_path)
             except Exception as e:
                 logger.error(f"Failed reading Excel rows from '{file_path}': {e}")

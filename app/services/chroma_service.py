@@ -21,12 +21,9 @@ import sqlite3
 import logging
 from typing import List, Dict, Any, Optional
 
-try:
-    import chromadb  # type: ignore[import-untyped, import-not-found]
-    from chromadb.config import Settings  # type: ignore[import-untyped, import-not-found]
-except (ImportError, ModuleNotFoundError):
-    chromadb = None  # type: ignore
-    Settings = None  # type: ignore
+# Lazy module references to chromadb to avoid blocking startup (loads on first vector operation)
+chromadb = None  # type: ignore
+Settings = None  # type: ignore
 
 
 from app.config import Config
@@ -58,11 +55,13 @@ class ChromaService:
 
     def __init__(self):
         """
-        Initializes ChromaDB persistence directory and creates collection instance.
+        Initializes ChromaDB persistence directory.
+        Client connection is lazily established on first query or upsert to keep server startup fast.
         """
         self.chroma_path = str(Config.CHROMA_PATH)
         Config.ensure_directories()
-        self._init_client()
+        self._client = None
+        self._collection = None
 
     def _repair_sqlite_fts(self) -> None:
         """
@@ -102,7 +101,17 @@ class ChromaService:
         """
         Initializes the ChromaDB persistent client and retrieves or creates
         the 'devknow_functions' collection configured with cosine distance metric.
+        Loads chromadb library lazily on first access to keep app startup instantaneous.
         """
+        global chromadb, Settings
+        if chromadb is None or Settings is None:
+            try:
+                import chromadb  # type: ignore[import-untyped, import-not-found]
+                from chromadb.config import Settings  # type: ignore[import-untyped, import-not-found]
+            except (ImportError, ModuleNotFoundError):
+                chromadb = None  # type: ignore
+                Settings = None  # type: ignore
+
         if chromadb is None or Settings is None:
             logger.warning("ChromaDB library is not loaded. Operating in fallback vector mode.")
             return
@@ -492,6 +501,8 @@ class ChromaService:
         Returns:
             bool: True if reset succeeded, False otherwise.
         """
+        if not self._client or not self._collection:
+            self._init_client()
         try:
             try:
                 self._client.delete_collection("devknow_functions")
@@ -515,6 +526,8 @@ class ChromaService:
         Returns:
             int: Vector count.
         """
+        if not self._collection:
+            self._init_client()
         try:
             return self._collection.count() if self._collection else 0
         except Exception as e:

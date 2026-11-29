@@ -5,7 +5,6 @@ fuzzy-maps header columns to internal standard entity attributes,
 and verifies mandatory fields prior to vector and relational database ingestion.
 """
 import os
-import pandas as pd
 from typing import Dict, List, Tuple, Any
 from app.config import Config
 
@@ -120,6 +119,7 @@ class ExcelValidator:
             return False, f"File does not exist at {file_path}", {}, []
 
         try:
+            import pandas as pd
             # Read first few rows to quickly inspect columns without loading whole file
             df_preview = pd.read_excel(file_path, nrows=5)
         except Exception as e:

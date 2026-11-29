@@ -11,12 +11,6 @@ from flask_cors import CORS
 
 from app.config import Config
 from app.utils.response_helper import error_response
-from app.routes.upload_routes import upload_bp
-from app.routes.knowledge_base_routes import kb_bp
-from app.routes.function_routes import function_bp
-from app.routes.chat_routes import chat_bp
-from app.routes.admin_routes import admin_bp
-from app.routes.codebase_routes import codebase_bp
 
 def create_app() -> Flask:
     """
@@ -73,6 +67,13 @@ def create_app() -> Flask:
 
     # Register API Blueprints with the common prefix (e.g., /api/chat, /api/upload)
     prefix = Config.API_PREFIX
+    from app.routes.upload_routes import upload_bp
+    from app.routes.knowledge_base_routes import kb_bp
+    from app.routes.function_routes import function_bp
+    from app.routes.chat_routes import chat_bp
+    from app.routes.admin_routes import admin_bp
+    from app.routes.codebase_routes import codebase_bp
+
     app.register_blueprint(upload_bp, url_prefix=prefix)
     app.register_blueprint(kb_bp, url_prefix=prefix)
     app.register_blueprint(function_bp, url_prefix=prefix)

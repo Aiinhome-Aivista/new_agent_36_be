@@ -18,8 +18,7 @@ Design Patterns:
 
 import logging
 import warnings
-from typing import List, Union, Optional
-from sentence_transformers import SentenceTransformer
+from typing import List, Union, Optional, Any
 
 # Suppress legacy package deprecation notice in console
 warnings.filterwarnings("ignore", category=FutureWarning)
@@ -36,7 +35,7 @@ class EmbeddingService:
     rulebook headers, and user search queries.
     """
     _instance: Optional["EmbeddingService"] = None
-    _local_model: Optional[SentenceTransformer] = None
+    _local_model: Optional[Any] = None
 
     @classmethod
     def get_instance(cls) -> "EmbeddingService":
@@ -62,7 +61,7 @@ class EmbeddingService:
         logger.info(f"Initialized EmbeddingService configuration (Mode: [{self.provider}])")
 
     @property
-    def local_model(self) -> SentenceTransformer:
+    def local_model(self) -> Any:
         """
         Lazy-loading property for local SentenceTransformer model.
 
@@ -75,6 +74,7 @@ class EmbeddingService:
         if self._local_model is None:
             logger.info(f"Lazily loading local embedding model [{self.local_model_name}]...")
             try:
+                from sentence_transformers import SentenceTransformer
                 self._local_model = SentenceTransformer(self.local_model_name)
                 logger.info("Local SentenceTransformer model loaded successfully.")
             except Exception as e:

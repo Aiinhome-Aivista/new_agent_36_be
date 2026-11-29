@@ -309,6 +309,47 @@ def approve_staged_function(func_id: int):
     )
 
 
+@kb_bp.route("/knowledge-base/staging-queue/batch-approve", methods=["POST"])
+def batch_approve_staged_functions():
+    """
+    Batch approves multiple or all pending functions in the staging queue.
+    Upserts each into ChromaDB so they become immediately searchable.
+
+    JSON Payload:
+        ids: (Optional) List of integer function IDs. If omitted or empty, approves all pending functions.
+
+    Responses:
+        200: Summary of approved and indexed functions.
+    """
+    data = request.get_json() or {}
+    func_ids = data.get("ids", [])
+
+    if not func_ids:
+        pending_items = CodeDocIngestionService.list_staging_queue(status="pending_review")
+        func_ids = [item["id"] for item in pending_items]
+
+    approved_count = 0
+    errors = []
+
+    for fid in func_ids:
+        try:
+            res = CodeDocIngestionService.approve_staged_function(function_id=fid)
+            if res.get("success"):
+                approved_count += 1
+            else:
+                errors.append({"id": fid, "error": res.get("error", "Unknown error")})
+        except Exception as e:
+            errors.append({"id": fid, "error": str(e)})
+
+    return success_response(
+        message=f"Successfully approved and indexed {approved_count} function(s) into ChromaDB.",
+        status_code=200,
+        approved_count=approved_count,
+        total_requested=len(func_ids),
+        errors=errors
+    )
+
+
 @kb_bp.route("/knowledge-base/staging-queue/<int:func_id>/reject", methods=["POST"])
 def reject_staged_function(func_id: int):
     """
