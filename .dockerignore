@@ -1,0 +1,45 @@
+# Version control & CI
+.git
+.github
+.gitignore
+
+# Environment & secrets (VPS mounts runtime .env via --env-file)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Virtual environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Runtime & local database/vector storage (mounted at runtime via -v)
+data/
+logs/
+uploads/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# Python cache & tests
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+test_*.py
+generate_sample_excel.py
+verify_sync.py
+
+# IDEs & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
