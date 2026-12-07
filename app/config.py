@@ -195,19 +195,19 @@ class Config:
         ).split(",") if p.strip()
     ]
 
-    # Configurable Excel Column Mapping (matches company runbook spreadsheet columns)
+    # Default Excel Column Mapping (matches company runbook spreadsheet columns; optional COL_* env overrides)
     EXCEL_COLUMNS = {
-        "rule_version_name": os.getenv("COL_RULE_NAME", "RuleVersionName"),
-        "rule_version_description": os.getenv("COL_RULE_DESC", "RuleVersionDescription"),
-        "script_header": os.getenv("COL_SCRIPT_HEADER", "Rule Version Script Header/Name"),
-        "script_body": os.getenv("COL_SCRIPT_BODY", "Rule Version Script Body"),
-        "language": os.getenv("COL_LANGUAGE", "Programming Language"),
-        "framework": os.getenv("COL_FRAMEWORK", "Framework"),
-        "version": os.getenv("COL_VERSION", "Version"),
-        "class_name": os.getenv("COL_CLASS", "Class Name"),
-        "namespace": os.getenv("COL_NAMESPACE", "Namespace"),
-        "description": os.getenv("COL_DESCRIPTION", "Description"),
-        "metadata": os.getenv("COL_METADATA", "Additional Metadata")
+        "rule_version_name": (os.getenv("COL_RULE_NAME") or "RuleVersionName").strip(),
+        "rule_version_description": (os.getenv("COL_RULE_DESC") or "RuleVersionDescription").strip(),
+        "script_header": (os.getenv("COL_SCRIPT_HEADER") or "Rule Version Script Header/Name").strip(),
+        "script_body": (os.getenv("COL_SCRIPT_BODY") or "Rule Version Script Body").strip(),
+        "language": (os.getenv("COL_LANGUAGE") or "Programming Language").strip(),
+        "framework": (os.getenv("COL_FRAMEWORK") or "Framework").strip(),
+        "version": (os.getenv("COL_VERSION") or "Version").strip(),
+        "class_name": (os.getenv("COL_CLASS") or "Class Name").strip(),
+        "namespace": (os.getenv("COL_NAMESPACE") or "Namespace").strip(),
+        "description": (os.getenv("COL_DESCRIPTION") or "Description").strip(),
+        "metadata": (os.getenv("COL_METADATA") or "Additional Metadata").strip(),
     }
 
     @classmethod

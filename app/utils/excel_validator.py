@@ -84,14 +84,14 @@ class ExcelValidator:
         for internal_key, patterns in field_patterns.items():
             matched_col = None
             for p in patterns:
-                if p in clean_cols:
+                if p and p in clean_cols:
                     matched_col = clean_cols[p]
                     break
             if not matched_col:
                 # Substring fallback check
                 for col_clean, original_col in clean_cols.items():
                     for p in patterns:
-                        if p in col_clean or col_clean in p:
+                        if p and (p in col_clean or col_clean in p):
                             matched_col = original_col
                             break
                     if matched_col:
