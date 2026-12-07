@@ -96,7 +96,8 @@ class CodeDocIngestionService:
         cls,
         file_path: str,
         original_filename: str,
-        author_notes: Optional[str] = None
+        author_notes: Optional[str] = None,
+        storage_path: Optional[str] = None
     ) -> Dict[str, Any]:
         """
         Processes an uploaded source code or documentation file:
@@ -141,7 +142,7 @@ class CodeDocIngestionService:
             with db_service.get_session() as session:
                 kb_file = KnowledgeBaseFile(
                     file_name=original_filename,
-                    file_path=str(file_path),
+                    file_path=(storage_path or str(file_path))[:500],
                     uploaded_at=datetime.datetime.utcnow(),
                     ingestion_status="pending_review",
                     languages_detected=cls.SUPPORTED_CODE_EXTENSIONS.get(ext, ext.lstrip("."))

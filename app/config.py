@@ -6,6 +6,7 @@ and Excel ingestion schema mappings.
 """
 import os
 from pathlib import Path
+from urllib.parse import quote_plus
 from dotenv import load_dotenv
 
 # Base backend directory: <root>/new_agent_36_be/
@@ -34,67 +35,113 @@ class Config:
     API_PREFIX = os.getenv("API_PREFIX", "/api")
     FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
 
-    # Database Settings (Primary remote MySQL or local connection string URI)
+    # Database Settings (Options: "DEFAULT", "AWS", "AZURE" | also supports "MYSQL", "SQLITE", "LOCAL")
+    DB_PROVIDER = (os.getenv("DB_PROVIDER") or "DEFAULT").strip().upper()
     DATABASE_URL = os.getenv(
         "DATABASE_URL",
         "mysql+pymysql://root:@localhost:3306/devknow_db?charset=utf8mb4"
     ).strip()
 
-    # Legacy individual field fallbacks (used only if DATABASE_URL is omitted)
-    DB_PROVIDER = os.getenv("DB_PROVIDER", "MYSQL").upper()
-    DB_HOST = os.getenv("DB_HOST", "localhost")
-    DB_PORT = int(os.getenv("DB_PORT", 3306))
-    DB_USER = os.getenv("DB_USER", "root")
+    # Local / Default MySQL Settings (used when DATABASE_URL is omitted/empty)
+    DB_HOST = (os.getenv("DB_HOST") or "localhost").strip()
+    DB_PORT = int(os.getenv("DB_PORT") or 3306)
+    DB_USER = (os.getenv("DB_USER") or "root").strip()
     DB_PASSWORD = os.getenv("DB_PASSWORD", "")
-    DB_NAME = os.getenv("DB_NAME", "devknow_db")
+    DB_NAME = (os.getenv("DB_NAME") or "devknow_db").strip()
 
-    # Storage Paths on disk
-    UPLOAD_PATH = BASE_DIR / os.getenv("UPLOAD_PATH", "data/uploads")
-    CHROMA_PATH = BASE_DIR / os.getenv("CHROMA_PATH", "data/chroma_db")
-    LOGS_PATH = BASE_DIR / os.getenv("LOGS_PATH", "data/logs")
+    # AWS RDS MySQL Settings (used when DB_PROVIDER=AWS)
+    AWS_RDS_HOST = (os.getenv("AWS_RDS_HOST") or "").strip()
+    AWS_RDS_PORT = int(os.getenv("AWS_RDS_PORT") or 3306)
+    AWS_RDS_DATABASE = (os.getenv("AWS_RDS_DATABASE") or "devknow_db").strip()
+    AWS_RDS_USER = (os.getenv("AWS_RDS_USER") or "").strip()
+    AWS_RDS_PASSWORD = os.getenv("AWS_RDS_PASSWORD", "")
+
+    # Azure MySQL Settings (used when DB_PROVIDER=AZURE)
+    AZURE_DB_HOST = (os.getenv("AZURE_DB_HOST") or "").strip()
+    AZURE_DB_PORT = int(os.getenv("AZURE_DB_PORT") or 3306)
+    AZURE_DB_DATABASE = (os.getenv("AZURE_DB_DATABASE") or "devknow_db").strip()
+    AZURE_DB_USER = (os.getenv("AZURE_DB_USER") or "").strip()
+    AZURE_DB_PASSWORD = os.getenv("AZURE_DB_PASSWORD", "")
+
+    # Cloud & Local File Storage Configuration (Options: DEFAULT, AWS, AZURE)
+    CLOUD_PROVIDER = (os.getenv("CLOUD_PROVIDER") or "DEFAULT").strip().upper()
+    UPLOAD_PATH = BASE_DIR / (os.getenv("UPLOAD_PATH") or "data/uploads").strip()
+    CHROMA_PATH = BASE_DIR / (os.getenv("CHROMA_PATH") or "data/chroma_db").strip()
+    LOGS_PATH = BASE_DIR / (os.getenv("LOGS_PATH") or "data/logs").strip()
+    LOG_LEVEL = (os.getenv("LOG_LEVEL") or "INFO").strip().upper()
     TREESITTER_LOGS_PATH = LOGS_PATH / "treesitter"
     INGESTION_LOGS_PATH = LOGS_PATH / "ingestion"
-    MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", 50))
+    MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB") or 50)
     MAX_CONTENT_LENGTH = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
+    # AWS S3 Storage Settings (used when CLOUD_PROVIDER=AWS)
+    AWS_ACCESS_KEY_ID = (os.getenv("AWS_ACCESS_KEY_ID") or "").strip()
+    AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "").strip()
+    AWS_DEFAULT_REGION = (os.getenv("AWS_DEFAULT_REGION") or "us-east-1").strip()
+    AWS_S3_BUCKET_NAME = (os.getenv("AWS_S3_BUCKET_NAME") or "").strip()
+    AWS_S3_BASE_FOLDER = (os.getenv("AWS_S3_BASE_FOLDER") or "Agents_Doc").strip()
+    AWS_S3_AGENT_FOLDER = (os.getenv("AWS_S3_AGENT_FOLDER") or "Agent_36").strip()
+
+    # Azure Blob Storage Settings (used when CLOUD_PROVIDER=AZURE)
+    AZURE_STORAGE_CONNECTION_STRING = (os.getenv("AZURE_STORAGE_CONNECTION_STRING") or "").strip()
+    AZURE_CONTAINER_NAME = (os.getenv("AZURE_CONTAINER_NAME") or "agent-36").strip()
+
     # LLM Provider Configuration
-    # Supported options: "gemini" | "openai" | "claude" | "azure_openai" | "custom"
-    LLM_PROVIDER = os.getenv("LLM_PROVIDER", "gemini").lower()
-    LLM_MODE = os.getenv("LLM_MODE", "STRICT").upper()  # STRICT = low temperature 0.1 for zero-hallucination
-    LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", 0.1 if LLM_MODE == "STRICT" else 0.7))
-    LLM_TOP_P = float(os.getenv("LLM_TOP_P", 0.95))
-    LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", 8192))
+    # Supported options: "gemini" | "openai" | "claude" | "azure_openai" | "ollama" | "custom"
+    LLM_PROVIDER = (os.getenv("LLM_PROVIDER") or "gemini").strip().lower()
+    LLM_MODE = (os.getenv("LLM_MODE") or "STRICT").strip().upper()  # STRICT = low temperature 0.1 for zero-hallucination
+    LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE") or (0.1 if LLM_MODE == "STRICT" else 0.7))
+    LLM_TOP_P = float(os.getenv("LLM_TOP_P") or 0.95)
+    LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS") or 8192)
 
     # 1. Google Gemini Settings
-    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-    GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+    GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
+    GEMINI_MODEL = (os.getenv("GEMINI_MODEL") or "gemini-flash-lite-latest").strip()
 
     # 2. OpenAI Settings
-    OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-    OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
-    OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+    OPENAI_API_KEY = (os.getenv("OPENAI_API_KEY") or "").strip()
+    OPENAI_MODEL = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
+    OPENAI_BASE_URL = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").strip()
 
     # 3. Anthropic Claude Settings
-    ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-    ANTHROPIC_MODEL = os.getenv("ANTHROPIC_MODEL", "claude-3-5-sonnet-20241022")
+    ANTHROPIC_API_KEY = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+    ANTHROPIC_MODEL = (os.getenv("ANTHROPIC_MODEL") or "claude-3-5-sonnet-20241022").strip()
 
     # 4. Azure OpenAI Settings
-    AZURE_OPENAI_API_KEY = os.getenv("AZURE_OPENAI_API_KEY", "")
-    AZURE_OPENAI_ENDPOINT = os.getenv("AZURE_OPENAI_ENDPOINT", "")
-    AZURE_OPENAI_DEPLOYMENT = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o")
-    AZURE_OPENAI_API_VERSION = os.getenv("AZURE_OPENAI_API_VERSION", "2024-02-01")
+    AZURE_OPENAI_API_KEY = (os.getenv("AZURE_OPENAI_API_KEY") or "").strip()
+    AZURE_OPENAI_ENDPOINT = (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
+    AZURE_OPENAI_DEPLOYMENT = (os.getenv("AZURE_OPENAI_DEPLOYMENT") or "gpt-4o").strip()
+    AZURE_OPENAI_API_VERSION = (os.getenv("AZURE_OPENAI_API_VERSION") or "2024-02-01").strip()
 
-    # 5. Local / Custom LLM (Ollama, vLLM, Mistral)
-    LLM_API_URL = os.getenv("LLM_API_URL", "http://localhost:11434/api/generate")
-    LLM_MODEL = os.getenv("LLM_MODEL", "mistral-small:24b")
-    LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT", 300))
+    # 5. Local / Ollama / Custom LLM
+    LLM_API_URL = (os.getenv("LLM_API_URL") or "http://localhost:11434").strip()
+    LLM_MODEL = (os.getenv("LLM_MODEL") or "mistral-small:24b").strip()
+    LLM_TIMEOUT = int(os.getenv("LLM_TIMEOUT") or 300)
 
     # Embedding Settings & Modes
-    # Options: "LOCAL" (SentenceTransformers on CPU, 100% free & offline)
-    #          "GEMINI" (Google Gemini text-embedding-004 API)
-    EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "LOCAL").upper()
-    EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
-    GEMINI_EMBEDDING_MODEL = os.getenv("GEMINI_EMBEDDING_MODEL", "models/text-embedding-004")
+    # Options: "LOCAL" / "HUGGINGFACE" (SentenceTransformers on CPU, default)
+    #          "GEMINI" (Google Gemini embeddings)
+    #          "OPENAI" (OpenAI /v1/embeddings)
+    #          "OLLAMA" (Local Ollama /api/embed with /api/embeddings fallback)
+    EMBEDDING_PROVIDER = (os.getenv("EMBEDDING_PROVIDER") or "LOCAL").strip().upper()
+    EMBEDDING_MODEL = (os.getenv("EMBEDDING_MODEL") or "sentence-transformers/all-MiniLM-L6-v2").strip()
+    GEMINI_EMBEDDING_API_KEY = (os.getenv("GEMINI_EMBEDDING_API_KEY") or "").strip()
+    GEMINI_EMBEDDING_MODEL = (os.getenv("GEMINI_EMBEDDING_MODEL") or "models/text-embedding-004").strip()
+    OPENAI_EMBEDDING_API_KEY = (os.getenv("OPENAI_EMBEDDING_API_KEY") or "").strip()
+    OPENAI_EMBEDDING_MODEL = (os.getenv("OPENAI_EMBEDDING_MODEL") or "text-embedding-3-small").strip()
+    OPENAI_EMBEDDING_BASE_URL = (os.getenv("OPENAI_EMBEDDING_BASE_URL") or "").strip()
+    OLLAMA_EMBEDDING_URL = (os.getenv("OLLAMA_EMBEDDING_URL") or "").strip()
+    OLLAMA_EMBEDDING_MODEL = (os.getenv("OLLAMA_EMBEDDING_MODEL") or "nomic-embed-text").strip()
+
+    # Vector Database Configuration (Options: CHROMA, AZURE, DEFAULT)
+    VECTOR_DB_PROVIDER = (os.getenv("VECTOR_DB_PROVIDER") or "CHROMA").strip().upper()
+    CHROMA_COLLECTION_NAME = (os.getenv("CHROMA_COLLECTION_NAME") or "devknow_functions").strip()
+
+    # Azure AI Search Vector Database Settings (used when VECTOR_DB_PROVIDER=AZURE)
+    AZURE_SEARCH_ENDPOINT = (os.getenv("AZURE_SEARCH_ENDPOINT") or "").strip().rstrip("/")
+    AZURE_SEARCH_API_KEY = (os.getenv("AZURE_SEARCH_API_KEY") or "").strip()
+    AZURE_SEARCH_INDEX_NAME = (os.getenv("AZURE_SEARCH_INDEX_NAME") or "devknow-functions-index").strip()
+    AZURE_SEARCH_API_VERSION = (os.getenv("AZURE_SEARCH_API_VERSION") or "2024-07-01").strip()
 
     # RAG Tuning Parameters
     RETRIEVAL_TOP_K = int(os.getenv("RETRIEVAL_TOP_K", 5))
@@ -164,23 +211,94 @@ class Config:
     }
 
     @classmethod
+    def get_gemini_embedding_api_key(cls) -> str:
+        """Returns dedicated GEMINI_EMBEDDING_API_KEY if set, else falls back to GEMINI_API_KEY."""
+        return (cls.GEMINI_EMBEDDING_API_KEY or cls.GEMINI_API_KEY or "").strip()
+
+    @classmethod
+    def get_openai_embedding_api_key(cls) -> str:
+        """Returns dedicated OPENAI_EMBEDDING_API_KEY if set, else falls back to OPENAI_API_KEY."""
+        return (cls.OPENAI_EMBEDDING_API_KEY or cls.OPENAI_API_KEY or "").strip()
+
+    @classmethod
+    def get_openai_embedding_base_url(cls) -> str:
+        """Returns OpenAI embedding base URL, falling back to OPENAI_BASE_URL or default OpenAI API."""
+        return (cls.OPENAI_EMBEDDING_BASE_URL or cls.OPENAI_BASE_URL or "https://api.openai.com/v1").strip().rstrip("/")
+
+    @classmethod
+    def get_ollama_base_url(cls, raw_url: str = "") -> str:
+        """
+        Normalizes an Ollama / local LLM endpoint URL to its clean base origin
+        (stripping /api/generate, /api/chat, /api/embed, /api/embeddings).
+        """
+        candidate = (raw_url or cls.LLM_API_URL or "http://localhost:11434").strip().rstrip("/")
+        for suffix in ("/api/generate", "/api/chat", "/api/embeddings", "/api/embed"):
+            if candidate.endswith(suffix):
+                candidate = candidate[: -len(suffix)].rstrip("/")
+                break
+        return candidate or "http://localhost:11434"
+
+    @staticmethod
+    def _build_mysql_uri(user: str, password: str, host: str, port: int, database: str) -> str:
+        safe_user = quote_plus((user or "root").strip())
+        safe_pass = f":{quote_plus(password)}" if password else ""
+        safe_host = (host or "localhost").strip()
+        safe_port = int(port or 3306)
+        safe_db = (database or "devknow_db").strip()
+        return f"mysql+pymysql://{safe_user}{safe_pass}@{safe_host}:{safe_port}/{safe_db}?charset=utf8mb4"
+
+    @classmethod
     def get_database_uri(cls) -> str:
         """
-        Constructs and normalizes the SQLAlchemy Database URI.
-        Normalizes standard mysql:// to mysql+pymysql:// for PyMySQL driver compatibility.
-        Falls back to local SQLite if MySQL URL is omitted.
-        
+        Constructs and normalizes the SQLAlchemy Database URI checking DB_PROVIDER first.
+        - `AWS`: uses AWS_RDS_* settings when AWS_RDS_HOST is set (else falls back to DATABASE_URL).
+        - `AZURE`: uses AZURE_DB_* settings when AZURE_DB_HOST is set (else falls back to DATABASE_URL).
+        - `SQLITE` / `LOCAL`: resolves directly to local SQLite storage (`data/devknow.db`).
+        - `DEFAULT` / `MYSQL`: uses `DATABASE_URL` when set, else builds MySQL URI from DB_* fields.
+
         Returns:
             str: Connection URI string for SQLAlchemy engine creation.
         """
+        provider = (cls.DB_PROVIDER or "DEFAULT").strip().upper()
+
+        if provider == "AWS" and cls.AWS_RDS_HOST:
+            return cls._build_mysql_uri(
+                user=cls.AWS_RDS_USER,
+                password=cls.AWS_RDS_PASSWORD,
+                host=cls.AWS_RDS_HOST,
+                port=cls.AWS_RDS_PORT,
+                database=cls.AWS_RDS_DATABASE,
+            )
+
+        if provider == "AZURE" and cls.AZURE_DB_HOST:
+            return cls._build_mysql_uri(
+                user=cls.AZURE_DB_USER,
+                password=cls.AZURE_DB_PASSWORD,
+                host=cls.AZURE_DB_HOST,
+                port=cls.AZURE_DB_PORT,
+                database=cls.AZURE_DB_DATABASE,
+            )
+
+        if provider in ("SQLITE", "LOCAL"):
+            if cls.DATABASE_URL and cls.DATABASE_URL.startswith("sqlite:///"):
+                return cls.DATABASE_URL
+            sqlite_dir = cls.BASE_DIR / "data"
+            sqlite_dir.mkdir(parents=True, exist_ok=True)
+            return f"sqlite:///{sqlite_dir / 'devknow.db'}"
+
         if cls.DATABASE_URL:
             if cls.DATABASE_URL.startswith("mysql://"):
                 return cls.DATABASE_URL.replace("mysql://", "mysql+pymysql://", 1)
             return cls.DATABASE_URL
 
-        if cls.DB_PROVIDER == "MYSQL":
-            password_part = f":{cls.DB_PASSWORD}" if cls.DB_PASSWORD else ""
-            return f"mysql+pymysql://{cls.DB_USER}{password_part}@{cls.DB_HOST}:{cls.DB_PORT}/{cls.DB_NAME}?charset=utf8mb4"
+        if provider in ("DEFAULT", "MYSQL", "AWS", "AZURE"):
+            return cls._build_mysql_uri(
+                user=cls.DB_USER,
+                password=cls.DB_PASSWORD,
+                host=cls.DB_HOST,
+                port=cls.DB_PORT,
+                database=cls.DB_NAME,
+            )
 
         # Fallback to local SQLite database in data directory
         sqlite_dir = cls.BASE_DIR / "data"

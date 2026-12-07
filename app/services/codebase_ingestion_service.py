@@ -28,6 +28,7 @@ import uuid
 import json
 import hashlib
 import zipfile
+import shutil
 import logging
 import datetime
 import threading
@@ -38,6 +39,7 @@ from typing import Dict, Any, List, Optional
 from app.services.mysql_service import db_service
 from app.services.code_doc_ingestion_service import CodeDocIngestionService
 from app.services.chroma_service import chroma_service
+from app.services.embedding_service import embedding_service
 from app.services.ingestion_audit_logger import IngestionAuditLogger
 from app.models.database_models import CodebaseIngestionJob, KnowledgeBaseFile
 from app.config import Config
@@ -69,7 +71,12 @@ class CodebaseIngestionService:
     """
 
     @classmethod
-    def submit_codebase_job(cls, zip_path: str, archive_name: str) -> Dict[str, Any]:
+    def submit_codebase_job(
+        cls,
+        zip_path: str,
+        archive_name: str,
+        storage_path: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Validates the zip archive and submits an async background ingestion job.
 
@@ -118,7 +125,7 @@ class CodebaseIngestionService:
         # Launch background processing thread (daemon=True means it won't block server shutdown)
         thread = threading.Thread(
             target=cls._run_ingestion,
-            args=(job_id, zip_path, archive_name),
+            args=(job_id, zip_path, archive_name, storage_path),
             daemon=True,
             name=f"codebase-ingest-{job_id}"
         )
@@ -205,7 +212,13 @@ class CodebaseIngestionService:
     # ── Internal: Background Processing Thread ────────────────────────────
 
     @classmethod
-    def _run_ingestion(cls, job_id: str, zip_path: str, archive_name: str) -> None:
+    def _run_ingestion(
+        cls,
+        job_id: str,
+        zip_path: str,
+        archive_name: str,
+        storage_path: Optional[str] = None
+    ) -> None:
         """
         Background thread entry point: extracts the zip, processes each file,
         updates job progress in MySQL, and cleans up temp files on completion.
@@ -221,7 +234,9 @@ class CodebaseIngestionService:
         start_time = datetime.datetime.utcnow()
         pre_chroma_count = 0
         try:
-            if chroma_service._collection:
+            if chroma_service.is_azure_mode():
+                pre_chroma_count = chroma_service.get_count()
+            elif chroma_service._collection:
                 pre_chroma_count = chroma_service._collection.count()
         except Exception:
             pass
@@ -291,10 +306,12 @@ class CodebaseIngestionService:
                         known_hashes.add(file_hash)
 
                         # Delegate actual function extraction to the existing single-file service
+                        file_storage_ref = f"{storage_path}#{relative_path}" if storage_path else None
                         ingest_result = CodeDocIngestionService.ingest_code_or_doc_file(
                             file_path=str(file_path),
                             original_filename=file_path.name,
-                            author_notes=f"Extracted from codebase archive '{archive_name}' | Path: {relative_path}"
+                            author_notes=f"Extracted from codebase archive '{archive_name}' | Path: {relative_path}",
+                            storage_path=file_storage_ref
                         )
 
                         if ingest_result.get("success"):
@@ -334,17 +351,19 @@ class CodebaseIngestionService:
             # Audit logging: measure vector count and write dedicated logs
             post_chroma_count = pre_chroma_count
             try:
-                if chroma_service._collection:
+                if chroma_service.is_azure_mode():
+                    post_chroma_count = chroma_service.get_count()
+                elif chroma_service._collection:
                     post_chroma_count = chroma_service._collection.count()
             except Exception:
                 pass
 
             chroma_stats = {
-                "collection_name": "devknow_functions",
+                "collection_name": chroma_service.get_collection_name(),
                 "metric_space": "cosine (hnsw:space)",
                 "pre_count": pre_chroma_count,
                 "post_count": post_chroma_count,
-                "embedding_model": Config.EMBEDDING_MODEL
+                "embedding_model": embedding_service.get_active_model_name()
             }
             completed_time = datetime.datetime.utcnow()
 
@@ -409,9 +428,12 @@ class CodebaseIngestionService:
                 result_summary=json.dumps(summary_payload),
             )
         finally:
-            # Clean up the uploaded zip file from disk after processing
+            # Clean up the uploaded / staged zip file from local disk after processing
             try:
-                if os.path.exists(zip_path):
+                zp = Path(zip_path)
+                if zp.parent.name.startswith("devknow_zip_") and zp.parent.exists():
+                    shutil.rmtree(zp.parent, ignore_errors=True)
+                elif os.path.exists(zip_path):
                     os.remove(zip_path)
             except OSError as cleanup_err:
                 logger.debug(f"Zip cleanup notice for job '{job_id}': {cleanup_err}")
@@ -468,7 +490,13 @@ class CodebaseIngestionService:
         }
 
     @classmethod
-    def submit_local_folder_job(cls, folder_path: str, user_instructions: str = "") -> Dict[str, Any]:
+    def submit_local_folder_job(
+        cls,
+        folder_path: str,
+        user_instructions: str = "",
+        cleanup_after: bool = False,
+        cloud_storage_map: Optional[Dict[str, str]] = None
+    ) -> Dict[str, Any]:
         """
         Submits an async background job to scan and ingest a local codebase folder.
         
@@ -523,7 +551,7 @@ class CodebaseIngestionService:
         # Launch background daemon thread
         thread = threading.Thread(
             target=cls._run_local_scan,
-            args=(job_id, norm_path, user_instructions, filters),
+            args=(job_id, norm_path, user_instructions, filters, cleanup_after, cloud_storage_map),
             daemon=True,
             name=f"local-scan-{job_id}"
         )
@@ -550,7 +578,9 @@ class CodebaseIngestionService:
         job_id: str,
         folder_path: Path,
         user_instructions: str,
-        filters: Dict[str, Any]
+        filters: Dict[str, Any],
+        cleanup_after: bool = False,
+        cloud_storage_map: Optional[Dict[str, str]] = None
     ) -> None:
         """
         Background worker thread executing direct local directory scanning.
@@ -558,7 +588,9 @@ class CodebaseIngestionService:
         start_time = datetime.datetime.utcnow()
         pre_chroma_count = 0
         try:
-            if chroma_service._collection:
+            if chroma_service.is_azure_mode():
+                pre_chroma_count = chroma_service.get_count()
+            elif chroma_service._collection:
                 pre_chroma_count = chroma_service._collection.count()
         except Exception:
             pass
@@ -615,10 +647,13 @@ class CodebaseIngestionService:
                     known_hashes.add(file_hash)
 
                     # Ingest file (with intelligent risk evaluation & direct auto-vectorization!)
+                    rel_norm = rel_path.replace("\\", "/")
+                    cloud_ref = cloud_storage_map.get(rel_norm) if cloud_storage_map else None
                     ingest_result = CodeDocIngestionService.ingest_code_or_doc_file(
                         file_path=str(file_path),
                         original_filename=file_path.name,
-                        author_notes=f"Local Scan: {folder_path.name}/{rel_path} | Instructions: {user_instructions or 'None'}"
+                        author_notes=f"Local Scan: {folder_path.name}/{rel_path} | Instructions: {user_instructions or 'None'}",
+                        storage_path=cloud_ref
                     )
 
                     if ingest_result.get("success"):
@@ -658,17 +693,19 @@ class CodebaseIngestionService:
             # Audit logging: measure vector count and write dedicated logs
             post_chroma_count = pre_chroma_count
             try:
-                if chroma_service._collection:
+                if chroma_service.is_azure_mode():
+                    post_chroma_count = chroma_service.get_count()
+                elif chroma_service._collection:
                     post_chroma_count = chroma_service._collection.count()
             except Exception:
                 pass
 
             chroma_stats = {
-                "collection_name": "devknow_functions",
+                "collection_name": chroma_service.get_collection_name(),
                 "metric_space": "cosine (hnsw:space)",
                 "pre_count": pre_chroma_count,
                 "post_count": post_chroma_count,
-                "embedding_model": Config.EMBEDDING_MODEL
+                "embedding_model": embedding_service.get_active_model_name()
             }
             completed_time = datetime.datetime.utcnow()
 
@@ -731,6 +768,13 @@ class CodebaseIngestionService:
                 completed_at=completed_time,
                 result_summary=json.dumps(summary_payload),
             )
+        finally:
+            if cleanup_after:
+                try:
+                    if folder_path.exists():
+                        shutil.rmtree(folder_path, ignore_errors=True)
+                except Exception as cleanup_err:
+                    logger.debug(f"Temp folder cleanup notice for job '{job_id}': {cleanup_err}")
 
     @classmethod
     def _walk_eligible_files(cls, root: Path, filter_config: Optional[Dict[str, Any]] = None) -> List[Path]:

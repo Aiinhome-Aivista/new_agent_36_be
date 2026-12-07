@@ -13,6 +13,7 @@ from flask import Blueprint
 
 from app.config import Config
 from app.services.chroma_service import chroma_service
+from app.services.embedding_service import embedding_service
 from app.utils.response_helper import success_response
 
 admin_bp = Blueprint("admin", __name__)
@@ -37,8 +38,10 @@ def health_check():
         app_name=Config.APP_NAME,
         environment=Config.APP_ENV,
         db_provider=Config.DB_PROVIDER,
+        vector_db_provider=Config.VECTOR_DB_PROVIDER,
+        cloud_provider=Config.CLOUD_PROVIDER,
         gemini_model=Config.GEMINI_MODEL,
-        embedding_model=Config.EMBEDDING_MODEL,
+        embedding_model=embedding_service.get_active_model_name(),
         vector_count=chroma_service.get_count(),
         python_version=sys.version
     )

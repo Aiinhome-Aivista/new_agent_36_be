@@ -60,59 +60,83 @@ class LLMService:
         """
         Initializes provider configurations from application environment.
         """
-        self.provider = Config.LLM_PROVIDER.lower()
+        self._gemini_model = None
+        self._gemini_fallback_model = None
+        self._gemini_config_sig = None
         self._init_provider()
+
+    @property
+    def provider(self) -> str:
+        """Dynamically resolves the active LLM_PROVIDER from Config."""
+        return (Config.LLM_PROVIDER or "gemini").strip().lower()
 
     def _init_provider(self) -> None:
         """
-        Configures API keys and initializes client instances for the active LLM provider.
+        Configures API keys and initializes client instances ONLY for the active LLM provider.
+        Checks LLM_PROVIDER first so saved credentials for other providers never override it.
         """
-        self.provider = Config.LLM_PROVIDER.lower()
-        logger.info(f"Initializing LLM Service for provider: [{self.provider.upper()}] (Mode: {Config.LLM_MODE})")
+        active_provider = self.provider
+        logger.info(f"Initializing LLM Service for provider: [{active_provider.upper()}] (Mode: {Config.LLM_MODE})")
 
-        if self.provider == "gemini":
-            if Config.GEMINI_API_KEY and Config.GEMINI_API_KEY.strip():
-                try:
-                    genai.configure(api_key=Config.GEMINI_API_KEY)
-                    generation_config = {
-                        "temperature": Config.LLM_TEMPERATURE,
-                        "top_p": Config.LLM_TOP_P,
-                        "max_output_tokens": Config.LLM_MAX_TOKENS,
-                    }
-                    self._gemini_model = genai.GenerativeModel(
-                        model_name=Config.GEMINI_MODEL,
-                        system_instruction=BASE_GUARDRAIL_SYSTEM_PROMPT,
-                        generation_config=generation_config
-                    )
-                    logger.info(f"Gemini primary client initialized with model: {Config.GEMINI_MODEL}")
+        if active_provider == "gemini":
+            self._init_gemini_clients()
 
-                    # Initialize automatic failover model for high-demand spikes (503 / 429)
-                    fallback_name = "gemini-flash-latest" if Config.GEMINI_MODEL != "gemini-flash-latest" else "gemini-2.5-flash"
-                    try:
-                        self._gemini_fallback_model = genai.GenerativeModel(
-                            model_name=fallback_name,
-                            system_instruction=BASE_GUARDRAIL_SYSTEM_PROMPT,
-                            generation_config=generation_config
-                        )
-                        logger.info(f"Gemini failover client initialized with model: {fallback_name}")
-                    except Exception as fb_init_err:
-                        logger.warning(f"Could not initialize failover Gemini model: {fb_init_err}")
-                        self._gemini_fallback_model = None
-                except Exception as e:
-                    logger.error(f"Failed to initialize Gemini client: {e}")
-                    self._gemini_model = None
-                    self._gemini_fallback_model = None
+    def _init_gemini_clients(self) -> None:
+        """Initializes or refreshes Gemini primary & failover clients when Gemini is selected."""
+        api_key = (Config.GEMINI_API_KEY or "").strip()
+        if not api_key:
+            self._gemini_model = None
+            self._gemini_fallback_model = None
+            self._gemini_config_sig = None
+            return
+
+        sig = (api_key, Config.GEMINI_MODEL, Config.LLM_TEMPERATURE, Config.LLM_TOP_P, Config.LLM_MAX_TOKENS)
+        if self._gemini_model is not None and self._gemini_config_sig == sig:
+            return
+
+        try:
+            genai.configure(api_key=api_key)
+            generation_config = {
+                "temperature": Config.LLM_TEMPERATURE,
+                "top_p": Config.LLM_TOP_P,
+                "max_output_tokens": Config.LLM_MAX_TOKENS,
+            }
+            self._gemini_model = genai.GenerativeModel(
+                model_name=Config.GEMINI_MODEL,
+                system_instruction=BASE_GUARDRAIL_SYSTEM_PROMPT,
+                generation_config=generation_config
+            )
+            logger.info(f"Gemini primary client initialized with model: {Config.GEMINI_MODEL}")
+
+            # Initialize automatic failover model for high-demand spikes (503 / 429)
+            fallback_name = "gemini-flash-latest" if Config.GEMINI_MODEL != "gemini-flash-latest" else "gemini-2.5-flash"
+            try:
+                self._gemini_fallback_model = genai.GenerativeModel(
+                    model_name=fallback_name,
+                    system_instruction=BASE_GUARDRAIL_SYSTEM_PROMPT,
+                    generation_config=generation_config
+                )
+                logger.info(f"Gemini failover client initialized with model: {fallback_name}")
+            except Exception as fb_init_err:
+                logger.warning(f"Could not initialize failover Gemini model: {fb_init_err}")
+                self._gemini_fallback_model = None
+            self._gemini_config_sig = sig
+        except Exception as e:
+            logger.error(f"Failed to initialize Gemini client: {e}")
+            self._gemini_model = None
+            self._gemini_fallback_model = None
+            self._gemini_config_sig = None
 
     def stream_generate(self, prompt: str) -> Generator[str, None, None]:
         """
-        Dispatches streaming text generation to the active LLM_PROVIDER.
+        Dispatches streaming text generation strictly by Config.LLM_PROVIDER first.
 
         Supported Providers:
         - 'gemini'
         - 'openai'
         - 'claude'
         - 'azure_openai'
-        - 'custom' (Ollama / vLLM)
+        - 'ollama' / 'custom' (Ollama / vLLM / LMStudio)
 
         Args:
             prompt: Formatted prompt string including system instructions and context.
@@ -120,7 +144,7 @@ class LLMService:
         Yields:
             str: Individual token chunks as they arrive from the model.
         """
-        provider = Config.LLM_PROVIDER.lower()
+        provider = self.provider
 
         if provider == "gemini":
             yield from self._stream_gemini(prompt)
@@ -130,10 +154,11 @@ class LLMService:
             yield from self._stream_claude(prompt)
         elif provider == "azure_openai":
             yield from self._stream_azure_openai(prompt)
-        elif provider == "custom":
+        elif provider in ("ollama", "custom"):
             yield from self._stream_custom_llm(prompt)
         else:
-            yield from self._stream_gemini(prompt)
+            logger.error(f"[DevKnow LLM Error] Unsupported LLM_PROVIDER '{provider}'.")
+            yield self._get_graceful_fallback(prompt)
 
     def _get_graceful_fallback(self, prompt: str) -> str:
         """
@@ -169,8 +194,8 @@ class LLMService:
         Yields:
             str: Streaming token chunks.
         """
-        if not self._gemini_model and Config.GEMINI_API_KEY:
-            self._init_provider()
+        if Config.GEMINI_API_KEY:
+            self._init_gemini_clients()
 
         if not self._gemini_model:
             logger.error("[DevKnow LLM Error] Gemini client is not initialized. Please verify GEMINI_API_KEY in .env.")
@@ -235,7 +260,7 @@ class LLMService:
             yield self._get_graceful_fallback(prompt)
             return
 
-        base_url = Config.OPENAI_BASE_URL.rstrip('/')
+        base_url = (Config.OPENAI_BASE_URL or "https://api.openai.com/v1").strip().rstrip('/')
         url = f"{base_url}/chat/completions"
         headers = {
             "Authorization": f"Bearer {Config.OPENAI_API_KEY}",
@@ -391,10 +416,42 @@ class LLMService:
             logger.exception(f"Azure OpenAI error: {e}")
             yield self._get_graceful_fallback(prompt)
 
-    # ── 5. Local / Custom LLM Streaming ──────────────────────────────────────
+    # ── 5. Local / Ollama / Custom LLM Streaming ─────────────────────────────
+    @staticmethod
+    def _resolve_local_llm_endpoints(raw_url: str):
+        """
+        Normalizes LLM_API_URL so base URLs (http://localhost:11434), /api/chat,
+        legacy /api/generate, and OpenAI-compatible /v1/chat/completions all route cleanly.
+
+        Returns:
+            Tuple[mode, primary_url, fallback_url]
+        """
+        url = (raw_url or "http://localhost:11434").strip().rstrip("/")
+        if url.endswith("/v1/chat/completions") or url.endswith("/chat/completions"):
+            return ("openai_compat", url, None)
+
+        base = Config.get_ollama_base_url(url)
+        return ("ollama", f"{base}/api/chat", f"{base}/api/generate")
+
+    @staticmethod
+    def _extract_stream_chunk_text(chunk: dict) -> str:
+        """Extracts streamed text delta from Ollama /api/chat, /api/generate, or OpenAI-compat chunks."""
+        msg = chunk.get("message")
+        if isinstance(msg, dict) and msg.get("content"):
+            return str(msg["content"])
+        if chunk.get("response"):
+            return str(chunk["response"])
+        choices = chunk.get("choices")
+        if isinstance(choices, list) and choices:
+            delta = choices[0].get("delta", {}) if isinstance(choices[0], dict) else {}
+            if isinstance(delta, dict) and delta.get("content"):
+                return str(delta["content"])
+        return ""
+
     def _stream_custom_llm(self, prompt: str) -> Generator[str, None, None]:
         """
         Streams completions from local open-source LLM instances (Ollama, vLLM, LMStudio).
+        Routes Ollama URLs against /api/chat first with automatic /api/generate fallback.
 
         Args:
             prompt: Prompt string.
@@ -402,38 +459,104 @@ class LLMService:
         Yields:
             str: Token chunks.
         """
-        url = Config.LLM_API_URL or "http://localhost:11434/api/generate"
-        payload = {
+        mode, primary_url, fallback_url = self._resolve_local_llm_endpoints(Config.LLM_API_URL)
+        timeout_sec = Config.LLM_TIMEOUT
+
+        if mode == "openai_compat":
+            payload = {
+                "model": Config.LLM_MODEL,
+                "messages": [
+                    {"role": "system", "content": BASE_GUARDRAIL_SYSTEM_PROMPT},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": Config.LLM_TEMPERATURE,
+                "top_p": Config.LLM_TOP_P,
+                "max_tokens": Config.LLM_MAX_TOKENS,
+                "stream": True,
+            }
+            try:
+                with requests.post(primary_url, json=payload, stream=True, timeout=timeout_sec) as resp:
+                    if resp.status_code != 200:
+                        logger.error(f"[DevKnow Custom LLM Error] HTTP {resp.status_code} - {resp.text}")
+                        yield self._get_graceful_fallback(prompt)
+                        return
+                    for line in resp.iter_lines():
+                        if not line:
+                            continue
+                        line_str = line.decode("utf-8").strip()
+                        if line_str.startswith("data: "):
+                            data_content = line_str[6:].strip()
+                            if data_content == "[DONE]":
+                                break
+                            line_str = data_content
+                        try:
+                            text = self._extract_stream_chunk_text(json.loads(line_str))
+                            if text:
+                                yield text
+                        except Exception:
+                            pass
+            except Exception as e:
+                logger.exception(f"Custom LLM error on {primary_url}: {e}")
+                yield self._get_graceful_fallback(prompt)
+            return
+
+        # Ollama mode: primary /api/chat, fallback to /api/generate on HTTP 404/405
+        chat_payload = {
+            "model": Config.LLM_MODEL,
+            "messages": [
+                {"role": "system", "content": BASE_GUARDRAIL_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "stream": True,
+            "options": {
+                "temperature": Config.LLM_TEMPERATURE,
+                "top_p": Config.LLM_TOP_P,
+            },
+        }
+        gen_payload = {
             "model": Config.LLM_MODEL,
             "prompt": f"{BASE_GUARDRAIL_SYSTEM_PROMPT}\n\n{prompt}",
             "stream": True,
             "options": {
                 "temperature": Config.LLM_TEMPERATURE,
-                "top_p": Config.LLM_TOP_P
-            }
+                "top_p": Config.LLM_TOP_P,
+            },
         }
 
-        try:
-            with requests.post(url, json=payload, stream=True, timeout=Config.LLM_TIMEOUT) as resp:
-                if resp.status_code != 200:
-                    logger.error(f"[DevKnow Custom LLM Error] HTTP {resp.status_code} - {resp.text}")
-                    yield self._get_graceful_fallback(prompt)
-                    return
-                for line in resp.iter_lines():
-                    if line:
+        attempts = [(primary_url, chat_payload)]
+        if fallback_url:
+            attempts.append((fallback_url, gen_payload))
+
+        tokens_yielded = 0
+        for idx, (target_url, payload) in enumerate(attempts):
+            try:
+                with requests.post(target_url, json=payload, stream=True, timeout=timeout_sec) as resp:
+                    if resp.status_code in (404, 405) and idx == 0 and len(attempts) > 1:
+                        logger.info(f"Ollama endpoint {target_url} returned HTTP {resp.status_code}; falling back to {fallback_url}")
+                        continue
+                    if resp.status_code != 200:
+                        logger.error(f"[DevKnow Custom LLM Error] HTTP {resp.status_code} - {resp.text}")
+                        yield self._get_graceful_fallback(prompt)
+                        return
+                    for line in resp.iter_lines():
+                        if not line:
+                            continue
                         try:
-                            chunk = json.loads(line.decode('utf-8'))
-                            if "response" in chunk:
-                                yield chunk["response"]
-                            elif "choices" in chunk and chunk["choices"]:
-                                delta = chunk["choices"][0].get("delta", {})
-                                if "content" in delta:
-                                    yield delta["content"]
+                            text = self._extract_stream_chunk_text(json.loads(line.decode("utf-8")))
+                            if text:
+                                tokens_yielded += 1
+                                yield text
                         except Exception:
                             pass
-        except Exception as e:
-            logger.exception(f"Custom LLM error on {url}: {e}")
-            yield self._get_graceful_fallback(prompt)
+                    return
+            except Exception as e:
+                if idx == 0 and tokens_yielded == 0 and len(attempts) > 1:
+                    logger.warning(f"Primary Ollama chat call failed ({e}); falling back to {fallback_url}")
+                    continue
+                logger.exception(f"Custom LLM error on {target_url}: {e}")
+                if tokens_yielded == 0:
+                    yield self._get_graceful_fallback(prompt)
+                return
 
     def generate_single(self, prompt: str) -> str:
         """

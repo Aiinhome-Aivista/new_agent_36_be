@@ -137,7 +137,8 @@ class IngestionAuditLogger:
             quarantined_funcs=quarantined_funcs,
             conflict_funcs=conflict_funcs,
             mysql_log_name=mysql_log_filename,
-            vectordb_log_name=vectordb_log_filename
+            vectordb_log_name=vectordb_log_filename,
+            collection_name=(chroma_stats or {}).get("collection_name", getattr(Config, "CHROMA_COLLECTION_NAME", "devknow_functions"))
         )
 
         # ── 4. Generate Machine-Readable JSON Manifest ──────────────────────
@@ -442,7 +443,8 @@ class IngestionAuditLogger:
         quarantined_funcs: List[Dict[str, Any]],
         conflict_funcs: List[Dict[str, Any]],
         mysql_log_name: str,
-        vectordb_log_name: str
+        vectordb_log_name: str,
+        collection_name: Optional[str] = None
     ) -> None:
         """Writes high-level executive summary audit log."""
         sep = "=" * 90
@@ -481,7 +483,7 @@ class IngestionAuditLogger:
             f"    - Semantic Conflicts         : {len(conflict_funcs)}",
             "",
             f"  [ChromaDB Vector Store]",
-            f"    - Target Collection          : devknow_functions",
+            f"    - Target Collection          : {collection_name or getattr(Config, 'CHROMA_COLLECTION_NAME', 'devknow_functions')}",
             f"    - New Vectors Upserted       : {len(verified_funcs)}",
             f"    - Quarantined (Withheld)     : {len(quarantined_funcs)}",
             "",

@@ -18,12 +18,16 @@ Endpoints:
 """
 
 import os
+import shutil
+import tempfile
+import uuid
 import logging
 from pathlib import Path
 from flask import Blueprint, request
 
 from app.config import Config
 from app.services.codebase_ingestion_service import CodebaseIngestionService
+from app.services.storage_service import storage_service
 from app.utils.response_helper import success_response, error_response
 
 logger = logging.getLogger("DevKnow.CodebaseRoutes")
@@ -70,41 +74,40 @@ def upload_codebase():
             status_code=400
         )
 
-    # Save the archive to the uploads directory for the background thread to read
+    # Save locally (DEFAULT) or stage in temp + upload to S3 / Azure Blob (cloud mode)
     safe_name = f"codebase_{os.urandom(6).hex()}{ext}"
-    save_path = Config.UPLOAD_PATH / safe_name
-    Config.UPLOAD_PATH.mkdir(parents=True, exist_ok=True)
-
     try:
-        file.save(str(save_path))
-    except OSError as e:
-        logger.error(f"Failed to save uploaded archive '{file.filename}': {e}")
+        save_path, storage_url, file_size_mb = storage_service.stage_codebase_archive(
+            file_storage=file,
+            archive_key=f"codebase/{safe_name}",
+            max_size_mb=MAX_ZIP_SIZE_MB,
+        )
+    except ValueError as size_err:
+        return error_response(message=str(size_err), status_code=413)
+    except Exception as e:
+        logger.error(f"Failed to stage uploaded archive '{file.filename}': {e}")
         return error_response(message=f"Failed to save uploaded file: {e}", status_code=500)
 
-    # Reject archives that exceed the configured maximum size
-    file_size_mb = save_path.stat().st_size / (1024 * 1024)
-    if file_size_mb > MAX_ZIP_SIZE_MB:
-        try:
-            save_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        return error_response(
-            message=f"Archive too large ({file_size_mb:.1f} MB). Maximum allowed: {MAX_ZIP_SIZE_MB} MB.",
-            status_code=413
-        )
-
-    logger.info(f"Received codebase archive '{file.filename}' ({file_size_mb:.2f} MB). Submitting job...")
+    logger.info(
+        f"Received codebase archive '{file.filename}' ({file_size_mb:.2f} MB) via "
+        f"[{storage_service.get_provider()}]. Submitting job..."
+    )
 
     # Submit async ingestion job
     result = CodebaseIngestionService.submit_codebase_job(
         zip_path=str(save_path),
-        archive_name=file.filename
+        archive_name=file.filename,
+        storage_path=storage_url,
     )
 
     if not result.get("success"):
-        # Clean up the saved file if job submission failed
         try:
-            save_path.unlink(missing_ok=True)
+            if save_path.parent.name.startswith("devknow_zip_"):
+                shutil.rmtree(save_path.parent, ignore_errors=True)
+            else:
+                save_path.unlink(missing_ok=True)
+            if storage_service.is_cloud_mode():
+                storage_service.delete_file(storage_url)
         except OSError:
             pass
         return error_response(
@@ -119,6 +122,8 @@ def upload_codebase():
         job_id=result["job_id"],
         archive_name=result["archive_name"],
         estimated_files=result["estimated_files"],
+        cloud_provider=storage_service.get_provider(),
+        storage_url=storage_url,
         poll_url=f"/api/codebase/status/{result['job_id']}"
     )
 
@@ -247,30 +252,47 @@ def upload_folder_directory():
     user_instructions = (request.form.get("user_instructions") or "").strip()
     folder_name = (request.form.get("folder_name") or "Uploaded_Folder").strip()
 
-    # Save to a dedicated staging folder
-    import tempfile
-    import uuid
-    dest_dir = Config.UPLOAD_PATH / f"folder_{uuid.uuid4().hex[:8]}"
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    # Save to local UPLOAD_PATH (DEFAULT) or temp staging dir + cloud upload (AWS / AZURE)
+    folder_id = uuid.uuid4().hex[:8]
+    cloud_mode = storage_service.is_cloud_mode()
+    if cloud_mode:
+        dest_dir = Path(tempfile.mkdtemp(prefix=f"devknow_folder_{folder_id}_"))
+    else:
+        dest_dir = Config.UPLOAD_PATH / f"folder_{folder_id}"
+        dest_dir.mkdir(parents=True, exist_ok=True)
 
     saved_count = 0
+    cloud_storage_map = {}
     for f in uploaded_files:
         # Browser sends relative path in form or filename
-        rel_path_str = f.filename.replace("\\", "/")
-        target_path = dest_dir / rel_path_str
+        rel_path_str = f.filename.replace("\\", "/").lstrip("/")
+        target_path = (dest_dir / rel_path_str).resolve()
+        if os.path.commonpath([str(dest_dir.resolve()), str(target_path)]) != str(dest_dir.resolve()):
+            continue
         target_path.parent.mkdir(parents=True, exist_ok=True)
         try:
             f.save(str(target_path))
             saved_count += 1
+            if cloud_mode:
+                cloud_storage_map[rel_path_str] = storage_service.upload_file(
+                    target_path,
+                    object_name=f"codebase_folders/{folder_id}/{rel_path_str}",
+                )
         except Exception as e:
             logger.debug(f"Save file notice: {e}")
 
     result = CodebaseIngestionService.submit_local_folder_job(
         folder_path=str(dest_dir),
-        user_instructions=user_instructions
+        user_instructions=user_instructions,
+        cleanup_after=cloud_mode,
+        cloud_storage_map=cloud_storage_map if cloud_mode else None,
     )
 
     if not result.get("success"):
+        if cloud_mode:
+            shutil.rmtree(dest_dir, ignore_errors=True)
+            for curl in cloud_storage_map.values():
+                storage_service.delete_file(curl)
         return error_response(message=result.get("error", "Failed to scan uploaded folder."), status_code=400)
 
     return success_response(
@@ -280,6 +302,7 @@ def upload_folder_directory():
         job_id=result["job_id"],
         archive_name=f"Folder: {folder_name}",
         estimated_files=result["estimated_files"],
+        cloud_provider=storage_service.get_provider(),
         poll_url=f"/api/codebase/status/{result['job_id']}"
     )
 

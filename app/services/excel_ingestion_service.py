@@ -81,7 +81,12 @@ class ExcelIngestionService:
         return header[:50]
 
     @classmethod
-    def ingest_excel_file(cls, file_path: str, original_filename: str) -> Dict[str, Any]:
+    def ingest_excel_file(
+        cls,
+        file_path: str,
+        original_filename: str,
+        storage_path: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Executes the complete ingestion pipeline for a validated Excel workbook.
 
@@ -119,7 +124,7 @@ class ExcelIngestionService:
             # Step 2: Initialize file tracking in the knowledge_base_files table
             kb_file = KnowledgeBaseFile(
                 file_name=original_filename,
-                file_path=file_path,
+                file_path=(storage_path or file_path)[:500],
                 uploaded_at=datetime.datetime.utcnow(),
                 ingestion_status="processing"
             )

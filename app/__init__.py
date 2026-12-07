@@ -35,7 +35,8 @@ def create_app() -> Flask:
     )
 
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.INFO)
+    log_level = getattr(logging, getattr(Config, "LOG_LEVEL", "INFO"), logging.INFO)
+    root_logger.setLevel(log_level)
 
     # 1. Console Stream Handler (real-time terminal logging)
     if not any(isinstance(h, logging.StreamHandler) and not isinstance(h, RotatingFileHandler) for h in root_logger.handlers):
